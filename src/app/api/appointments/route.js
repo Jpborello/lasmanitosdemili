@@ -9,6 +9,7 @@ import { MILI_WHATSAPP_NUMBER } from '@/lib/constants';
 import { normalizePhone } from '@/lib/phone';
 import { TURNO_20_TIME, parseTurno20Dates } from '@/lib/turno20';
 import { parseSundaySlots } from '@/lib/domingos';
+import { checkWaitlist } from '@/lib/waitlist';
 
 // GET: Obtener turnos
 export async function GET(request) {
@@ -524,10 +525,17 @@ export async function DELETE(request) {
     }
 
     const db = await getDb();
+    const apptResult = await db.execute({ sql: 'SELECT appointment_date FROM appointments WHERE id = ?', args: [id] });
     await db.execute({
       sql: 'DELETE FROM appointments WHERE id = ?',
       args: [id],
     });
+
+    // Se liberó un lugar: avisar a las clientas en lista de espera de ese día
+    const freedDate = apptResult.rows[0]?.appointment_date;
+    if (freedDate) {
+      after(() => checkWaitlist({ onlyDate: freedDate }).catch(err => console.error('Error avisando lista de espera:', err)));
+    }
 
     return NextResponse.json({ success: true, message: 'Turno cancelado exitosamente' });
   } catch (error) {

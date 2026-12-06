@@ -11,6 +11,7 @@ import { fromWhatsAppNumber } from './phone';
 import { sendWhatsAppMessage } from './whatsapp';
 import { MILI_WHATSAPP_NUMBER, STUDIO_ADDRESS, STUDIO_MAPS_URL } from './constants';
 import { getHistory, saveAssistant, pauseChat } from './botStore';
+import { addToWaitlist, checkWaitlist } from './waitlist';
 import { POST as createAppointment } from '@/app/api/appointments/route';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
@@ -134,6 +135,7 @@ Tu trabajo:
 3. Si pregunta por sus turnos, usá mis_turnos.
 4. Cancelar turnos: si la clienta quiere cancelar, usá mis_turnos para ver cuál es, confirmá con ella fecha y hora del turno a cancelar y esperá que diga que sí. Recién ahí usá cancelar_turno. Si la herramienta indica que faltan menos de 24 hs, avisale con amabilidad que Mili pide cancelar con 24 hs de anticipación (si había pagado seña, no se devuelve). Mili recibe un aviso automático de cada cancelación.
 5. Reprogramar: primero reservá el nuevo horario con reservar_turno y, solo si salió bien, cancelá el anterior con cancelar_turno.
+5b. Lista de espera: si la clienta quiere un día puntual y no queda lugar, ofrecele otros días libres y además anotarse en la lista de espera de ese día (anotar_lista_espera, solo si dice que sí). Explicale que si se libera un lugar le llega un aviso y que se lo lleva la primera que confirma.
 6. Reclamos, diseños especiales, fotos, audios o cualquier cosa que no puedas resolver: usá derivar_a_mili y avisale que Mili le responde personalmente a la brevedad.
 
 Reglas:
@@ -213,6 +215,18 @@ const TOOLS = [
           motivo: { type: 'string', description: 'Motivo que dio la clienta, si lo dijo' },
         },
         required: ['fecha', 'hora'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'anotar_lista_espera',
+      description: 'Anota a la clienta en la lista de espera de un día que está completo. Si se libera lugar ese día, se le avisa sola por WhatsApp.',
+      parameters: {
+        type: 'object',
+        properties: { fecha: { type: 'string', description: 'YYYY-MM-DD del día que quiere' } },
+        required: ['fecha'],
       },
     },
   },
@@ -337,12 +351,21 @@ ${lateCancel ? `\n⚠️ Canceló con menos de 24 hs de anticipación (faltaban 
 El horario quedó libre para que lo reserve otra clienta.`,
     }).catch(err => console.error('Error avisando la cancelación a Mili:', err));
 
+    // Se liberó un lugar: avisar a las que estaban en lista de espera para ese día
+    await checkWaitlist({ onlyDate: appt.appointment_date }).catch(err => console.error('Error avisando lista de espera:', err));
+
     return {
       ok: true,
       cancelado: { fecha: appt.appointment_date, hora: appt.appointment_time, servicio: appt.servicio_nombre },
       menos_de_24_hs: lateCancel,
       nota: 'Turno cancelado y Mili ya fue avisada.',
     };
+  }
+
+  if (name === 'anotar_lista_espera') {
+    const res = await addToWaitlist({ phone: ctx.phone, name: ctx.client.name, date: String(args.fecha || '') });
+    if (!res.ok) return res;
+    return { ok: true, fecha: res.fecha, nota: 'Quedó anotada. Si se libera un lugar ese día le llega un aviso por WhatsApp; la primera que confirma se lo lleva.' };
   }
 
   if (name === 'derivar_a_mili') {

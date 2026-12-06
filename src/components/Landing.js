@@ -6,6 +6,7 @@ import styles from '@/styles/landing.module.css';
 import BookingCalendar from './BookingCalendar';
 import Turno20Aviso from './Turno20Aviso';
 import Reveal from './Reveal';
+import { Snowfall, ChristmasLights, SantaHat } from './Navidad';
 import { DEFAULT_SERVICES, YEARS_OF_EXPERIENCE, MILI_WHATSAPP_NUMBER, TURNOS_ATENDIDOS_BASE_OFFSET } from '@/lib/constants';
 import { useScrollReveal } from '@/hooks/useScrollReveal';
 import { useCountUp } from '@/hooks/useCountUp';
@@ -444,6 +445,7 @@ export default function Landing() {
 
       {/* Header */}
       <header className={`${styles.header} ${isHeaderScrolled ? styles.headerScrolled : ''}`}>
+        <ChristmasLights />
         <div className="container" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
           <div className={styles.headerBrand}>
           <div
@@ -452,7 +454,7 @@ export default function Landing() {
             onTouchStart={handleTouchStart}
             onTouchEnd={handleTouchEnd}
             onTouchMove={handleTouchMove}
-            style={{ cursor: 'pointer' }}
+            style={{ cursor: 'pointer', position: 'relative' }}
             title="Las Manitos de Mili (Mantené presionado para Admin)"
             role="button"
             tabIndex={0}
@@ -461,6 +463,7 @@ export default function Landing() {
             }}
           >
             <img src="/logo.jpg" alt="Las Manitos de Mili - Manicuría Rosario" className={styles.logoImg} />
+            <SantaHat />
           </div>
           {/* En el celu el menú se desliza de costado: Mis Turnos va fijo al lado del logo para que se vea siempre */}
           <a href="/mis-turnos" className={`${styles.misTurnosBtn} ${styles.misTurnosBtnMobile}`}>
@@ -510,6 +513,7 @@ export default function Landing() {
         />
         <div className={styles.heroDecorBlob1} aria-hidden="true"></div>
         <div className={styles.heroScrim} aria-hidden="true"></div>
+        <Snowfall />
 
         <div className={styles.heroContent}>
           <span className={`${styles.heroSubtitle} ${styles.heroFadeUp}`}>Manicuría Profesional en Rosario</span>
@@ -736,7 +740,7 @@ export default function Landing() {
       )}
 
       {/* Testimonials */}
-      <section className={styles.testimonialsSection}>
+      <section id="opiniones" className={styles.testimonialsSection}>
         <div className="container">
           <Reveal as="div" className={styles.sectionHeader}>
             <span className={styles.sectionSubtitle}>Opiniones</span>

@@ -14,6 +14,9 @@ import { runConversation } from './bot';
 import { todayAR } from './turno20';
 import { getHistory, saveAssistant, turnOffChat, resumeChat } from './botStore';
 import { getAvailableTimes, getBookingSettings } from './availability';
+import { createManualAppointment } from './manualBooking';
+import { listWaitlist, checkWaitlist } from './waitlist';
+import { sendClientConfirmation } from './whatsapp';
 
 const ADMIN_CHAT = 'admin:mili';
 const DAY_NAMES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
@@ -49,6 +52,34 @@ const TOOLS = [
       name: 'ver_agenda',
       description: 'Lista los turnos de un día con nombre y teléfono de cada clienta.',
       parameters: { type: 'object', properties: { fecha: { type: 'string', description: 'YYYY-MM-DD' } }, required: ['fecha'] },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'agendar_turno',
+      description: 'Carga un turno a nombre de una clienta (queda confirmado, en cualquier horario, como la carga manual del panel). Usar SOLO después de que Mili confirmó los datos.',
+      parameters: {
+        type: 'object',
+        properties: {
+          nombre: { type: 'string', description: 'Nombre de la clienta' },
+          telefono: { type: 'string', description: 'Teléfono de la clienta (vacío si no tiene celular)' },
+          sin_celular: { type: 'boolean', description: 'true si la clienta no tiene celular/WhatsApp' },
+          fecha: { type: 'string', description: 'YYYY-MM-DD' },
+          hora: { type: 'string', description: 'HH:MM' },
+          servicio_id: { type: 'string', description: 'id interno del servicio (ver lista)' },
+          avisar_clienta: { type: 'boolean', description: 'Mandarle a la clienta la confirmación por WhatsApp' },
+        },
+        required: ['nombre', 'fecha', 'hora', 'servicio_id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'ver_lista_espera',
+      description: 'Muestra las clientas anotadas en lista de espera (por día) y si ya se les avisó.',
+      parameters: { type: 'object', properties: {} },
     },
   },
   {
@@ -248,6 +279,33 @@ async function runAdminTool(name, args) {
     return { fecha: args.fecha, turnos: r.rows };
   }
 
+  if (name === 'agendar_turno') {
+    const hora = normalizeTime(args.hora);
+    if (!hora) return { error: 'Hora inválida (usar HH:MM)' };
+    const res = await createManualAppointment({
+      name: args.nombre, phone: args.telefono, noPhone: Boolean(args.sin_celular),
+      date: String(args.fecha || ''), time: hora, serviceId: args.servicio_id,
+    });
+    if (!res.ok) return res;
+    let aviso = 'no se le avisó a la clienta';
+    if (args.avisar_clienta && !res.sinCelular) {
+      const sent = await sendClientConfirmation(res.appointment).catch(() => null);
+      aviso = sent?.success ? 'se le mandó la confirmación por WhatsApp' : 'no se pudo mandar la confirmación';
+    }
+    return {
+      ok: true,
+      turno: `${DAY_NAMES[new Date(`${res.appointment.appointment_date}T12:00:00`).getDay()]} ${res.appointment.appointment_date} ${res.appointment.appointment_time} — ${res.appointment.client_name} — ${res.appointment.service}`,
+      aviso,
+    };
+  }
+
+  if (name === 'ver_lista_espera') {
+    const rows = await listWaitlist();
+    return rows.length
+      ? { anotadas: rows.map(r => ({ dia: r.date, clienta: r.name, telefono: r.phone, avisada: Boolean(r.notified_at) })) }
+      : { anotadas: [], nota: 'No hay nadie en lista de espera.' };
+  }
+
   if (name === 'borrar_turno') {
     const r = await db.execute({
       sql: 'SELECT id, client_name, appointment_date, appointment_time FROM appointments WHERE substr(client_phone, -10) = ? AND appointment_date = ? AND appointment_time = ?',
@@ -256,7 +314,13 @@ async function runAdminTool(name, args) {
     const appt = r.rows[0];
     if (!appt) return { error: 'No encontré un turno de ese teléfono en esa fecha y hora.' };
     await db.execute({ sql: 'DELETE FROM appointments WHERE id = ?', args: [appt.id] });
-    return { ok: true, borrado: { clienta: appt.client_name, fecha: appt.appointment_date, hora: appt.appointment_time }, nota: 'A la clienta no se le avisó nada.' };
+    const avisadas = await checkWaitlist({ onlyDate: appt.appointment_date }).catch(() => 0);
+    return {
+      ok: true,
+      borrado: { clienta: appt.client_name, fecha: appt.appointment_date, hora: appt.appointment_time },
+      nota: 'A la clienta no se le avisó nada.',
+      ...(avisadas ? { lista_de_espera: `Se les avisó a ${avisadas} clienta(s) de la lista de espera que se liberó lugar ese día.` } : {}),
+    };
   }
 
   if (name === 'cambiar_estado_clienta') {
@@ -311,6 +375,7 @@ async function runAdminTool(name, args) {
 
     const dayBlocked = splitList(await getSetting(db, 'blocked_dates')).includes(fecha);
     const booked = await bookingsOn(db, fecha, hora);
+    if (args.habilitado && !dayBlocked) await checkWaitlist({ onlyDate: fecha }).catch(() => 0);
     return {
       ok: true,
       fecha,
@@ -334,6 +399,7 @@ async function runAdminTool(name, args) {
     await setSetting(db, 'blocked_dates', [...new Set(blockedDates)].sort().join(','));
 
     const booked = await bookingsBetween(db, desde, hasta);
+    if (!args.bloqueado) await checkWaitlist().catch(() => 0);
     return {
       ok: true,
       dias: dates.map(d => `${DAY_NAMES[new Date(`${d}T12:00:00`).getDay()]} ${d}`),
@@ -379,12 +445,14 @@ async function runAdminTool(name, args) {
   return { error: `Herramienta desconocida: ${name}` };
 }
 
-function systemPrompt({ turno18Activo }) {
+function systemPrompt({ turno18Activo, servicesText }) {
   return `Sos Strella, la asistente personal de Mili (Samanta, "Sami"), dueña del estudio de uñas *Las Manitos de Mili* en Rosario. Ella te escribe por WhatsApp para pedirte cosas del sistema de turnos.
 
 Respondé SIEMPRE en español rioplatense, corto y claro, como un mensaje de WhatsApp. Nunca escribas en inglés ni muestres lo que pensás.
 
 Podés:
+- Agendar turnos a nombre de una clienta (agendar_turno): "agendame a Noelia el 12/12 a las 10". Necesitás nombre, teléfono (o que no tiene celular), fecha, hora y servicio: si falta algo, preguntá. Si la clienta ya existe, buscala primero con buscar_clienta para usar su teléfono. Antes de cargar, mostrale a Mili el resumen y esperá el "sí"; preguntale también si querés que le mande la confirmación por WhatsApp a la clienta. Se puede cargar en cualquier horario (no hace falta habilitarlo antes).
+- Ver la lista de espera (ver_lista_espera). Cuando se libera lugar (borrás un turno, habilitás un horario o desbloqueás días), a las anotadas de ese día se les avisa solo.
 - Buscar clientas por teléfono o nombre (buscar_clienta).
 - Ver la agenda de un día (ver_agenda).
 - Borrar turnos (borrar_turno).
@@ -407,6 +475,9 @@ Reglas:
 - Al borrar un turno, a la clienta NO se le avisa: recordáselo a Mili por si quiere escribirle.
 - Si te pide algo que no podés hacer, decíselo y sugerile hacerlo desde el panel admin de la web.
 
+Servicios (id interno — nombre — precio):
+${servicesText}
+
 Calendario (hoy y próximos días):
 ${calendar(60)}`;
 }
@@ -416,8 +487,10 @@ export async function generateAdminReply() {
   const history = await getHistory(ADMIN_CHAT, 20);
   const db = await getDb();
   const turno18Activo = (await getSetting(db, 'enable_18_weekday', 'true')) === 'true';
+  const services = await db.execute('SELECT id, category, name, price FROM services ORDER BY category, price');
+  const servicesText = services.rows.map(s => `- "${s.id}" — ${s.name} (${s.category}) — $${s.price}`).join('\n');
   const text = await runConversation({
-    messages: [{ role: 'system', content: systemPrompt({ turno18Activo }) }, ...history],
+    messages: [{ role: 'system', content: systemPrompt({ turno18Activo, servicesText }) }, ...history],
     tools: TOOLS,
     runToolFn: runAdminTool,
     toolErrorText: 'Falló la operación',

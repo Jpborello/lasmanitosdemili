@@ -4,6 +4,7 @@ import { replyToChat } from '@/lib/botReply';
 import { hasRecentManualReply } from '@/lib/whatsapp';
 import { sleep, randomBetween, isBookingIntent } from '@/lib/humanize';
 import { getUnansweredChats, isChatPaused, isChatTurnedOff, resumeChat } from '@/lib/botStore';
+import { checkWaitlist } from '@/lib/waitlist';
 
 export const maxDuration = 60;
 
@@ -65,5 +66,8 @@ export async function GET(request) {
     await sleep(randomBetween(3000, 7000));
   }
 
-  return NextResponse.json({ ok: true, pending: pending.length, results });
+  // Lista de espera: si durante la noche se liberó lugar, avisar ahora (de noche no se avisa)
+  const waitlistNotified = Date.now() - startedAt < 45000 ? await checkWaitlist().catch(() => 0) : 0;
+
+  return NextResponse.json({ ok: true, pending: pending.length, results, waitlistNotified });
 }
