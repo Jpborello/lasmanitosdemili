@@ -347,6 +347,12 @@ ${MIS_TURNOS_LINE}`;
 export async function sendClientReminder(appointment, { typingMs } = {}) {
   // Varias versiones del mismo recordatorio, para no mandar siempre el mismo texto idéntico
   const firstName = String(appointment.client_name || '').split(' ')[0] || appointment.client_name;
+  // "lunes 7/12" en vez de "2026-12-07"
+  const d = new Date(`${appointment.appointment_date}T12:00:00`);
+  const prettyDate = Number.isNaN(d.getTime())
+    ? appointment.appointment_date
+    : `${['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'][d.getDay()]} ${d.getDate()}/${d.getMonth() + 1}`;
+  appointment = { ...appointment, appointment_date: prettyDate };
   const greeting = pickOne([`🌸 *¡Hola ${firstName}!*`, `💅 *¡Hola ${firstName}!*`, `✨ *Hola ${firstName}, ¿cómo estás?*`]);
   const body = pickOne([
     `Te recuerdo que mañana *${appointment.appointment_date}* a las *${appointment.appointment_time} hs* tenés tu turno en *Las Manitos de Mili* 💅 para *${appointment.service}*.`,

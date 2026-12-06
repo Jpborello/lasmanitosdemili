@@ -185,13 +185,30 @@ export async function wasSentBySystem(waId) {
   return result.rows.length > 0;
 }
 
+/**
+ * Pausa el bot en un chat. Nunca ACORTA una pausa más larga que ya exista: así, si Mili
+ * apagó el bot en un chat ("no le contestes más"), que después ella escriba a mano en ese
+ * chat (pausa de 12 hs) no lo vuelve a prender. Pasó con un chat que Mili apagó 3 veces.
+ */
 export async function pauseChat(chat, hours) {
   const db = await getBotDb();
   const until = new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
   await db.execute({
     sql: `INSERT INTO bot_chat_state (chat, paused_until) VALUES (?, ?)
-          ON CONFLICT(chat) DO UPDATE SET paused_until = excluded.paused_until`,
+          ON CONFLICT(chat) DO UPDATE SET paused_until =
+            CASE WHEN bot_chat_state.paused_until IS NOT NULL AND bot_chat_state.paused_until > excluded.paused_until
+                 THEN bot_chat_state.paused_until ELSE excluded.paused_until END`,
     args: [chat, until],
+  });
+}
+
+/** Apaga el bot en un chat para siempre (hasta que Mili lo vuelva a prender). */
+export async function turnOffChat(chat) {
+  const db = await getBotDb();
+  await db.execute({
+    sql: `INSERT INTO bot_chat_state (chat, paused_until, resumed_at) VALUES (?, '2099-12-31T23:59:59.000Z', NULL)
+          ON CONFLICT(chat) DO UPDATE SET paused_until = '2099-12-31T23:59:59.000Z', resumed_at = NULL`,
+    args: [chat],
   });
 }
 

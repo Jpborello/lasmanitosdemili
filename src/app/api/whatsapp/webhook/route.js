@@ -8,6 +8,7 @@ import { sleep, randomBetween, pickOne, isBookingIntent, isQuietHours, isAutomat
 import {
   saveIncoming, saveAssistant, wasSentBySystem, pauseChat, resumeChat, isChatPaused, isChatTurnedOff,
   getResumedAt, isLatestUserMessage, sentAudioNoticeRecently, setHealth, getLastMessageAt, getHistory,
+  turnOffChat,
 } from '@/lib/botStore';
 
 // El bot llama a OpenRouter (a veces varias veces por las herramientas): damos margen.
@@ -60,6 +61,10 @@ function isAuthorized(request, payload) {
   if (apiKey && payload?.apikey === apiKey) return true;
   return false;
 }
+
+// Mili escribiendo en el chat de una clienta para que el bot se calle ahí:
+// "Strella no le contestes más", "bot callate", "strella dejá de contestar", etc.
+const MILI_SAYS_STOP = /^\s*(?:e?strella|bot)\b[\s,.:!-]*(?:no (?:le |me )?(?:contest|respond|escrib)|dej[aá] de (?:contest|respond|escrib)|call[aá]te|par[aá]|basta|off\b)/i;
 
 // --- Asistente de Mili (chat consigo misma) ---
 const OWNER_LAST10 = String(process.env.MILI_PHONE_NUMBER || MILI_WHATSAPP_NUMBER).replace(/\D/g, '').slice(-10);
@@ -160,11 +165,12 @@ export async function POST(request) {
           await new Promise(r => setTimeout(r, 3000));
           if (await wasSentBySystem(key.id)) return; // lo mandó el bot o un aviso automático
           if (isAutomatedText(text)) return; // confirmación / aviso automático (respaldo)
-          const command = text.toLowerCase();
+          const command = text.toLowerCase().trim();
           if (command === '#bot' || command === '#bot on') {
             await resumeChat(chat);
-          } else if (command === '#bot off') {
-            await pauseChat(chat, 24 * 365);
+          } else if (command === '#bot off' || MILI_SAYS_STOP.test(command)) {
+            // "#bot off", o Mili escribiendo en el chat "Strella no le contestes más", etc.
+            await turnOffChat(chat);
           } else {
             // Mili escribió a mano: el bot se corre para no pisarla
             await pauseChat(chat, pauseHours);

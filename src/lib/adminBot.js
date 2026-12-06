@@ -12,7 +12,7 @@
 import { getDb } from './db';
 import { runConversation } from './bot';
 import { todayAR } from './turno20';
-import { getHistory, saveAssistant, pauseChat, resumeChat } from './botStore';
+import { getHistory, saveAssistant, turnOffChat, resumeChat } from './botStore';
 import { getAvailableTimes, getBookingSettings } from './availability';
 
 const ADMIN_CHAT = 'admin:mili';
@@ -372,7 +372,7 @@ async function runAdminTool(name, args) {
 
   if (name === 'bot_en_chat') {
     if (args.activo) await resumeChat(chatOf(args.telefono));
-    else await pauseChat(chatOf(args.telefono), 24 * 365);
+    else await turnOffChat(chatOf(args.telefono));
     return { ok: true, telefono: last10(args.telefono), bot: args.activo ? 'prendido' : 'apagado' };
   }
 
