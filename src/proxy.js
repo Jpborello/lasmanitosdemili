@@ -18,5 +18,5 @@ export function proxy(request) {
 
 export const config = {
   // Todo menos los archivos estáticos (JS/CSS de Next, imágenes, íconos, etc.)
-  matcher: ['/((?!_next/static|_next/image|.*\.[a-zA-Z0-9]+$).*)'],
+  matcher: ['/((?!_next/static|_next/image|.*\\.[a-zA-Z0-9]+$).*)'],
 };
