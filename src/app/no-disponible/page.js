@@ -1,9 +1,8 @@
 import { redirect } from 'next/navigation';
 import { SITE_PAUSED } from '@/lib/pausa';
-import { MILI_WHATSAPP_NUMBER } from '@/lib/constants';
 
 export const metadata = {
-  title: 'No disponible de momento',
+  title: 'Sitio en mantenimiento',
   robots: { index: false },
 };
 
@@ -11,8 +10,6 @@ export const metadata = {
 export default function NoDisponible() {
   // Sin pausa, esta página no tiene sentido: a la home
   if (!SITE_PAUSED) redirect('/');
-
-  const waLink = `https://wa.me/${MILI_WHATSAPP_NUMBER}?text=${encodeURIComponent('¡Hola! Quiero sacar un turno.')}`;
 
   return (
     <main
@@ -29,29 +26,10 @@ export default function NoDisponible() {
         textAlign: 'center',
       }}
     >
-      <div style={{ maxWidth: '420px' }}>
-        <h1 style={{ fontWeight: 500, fontSize: '1.7rem', marginBottom: '12px', color: '#fff' }}>
-          No disponible de momento
+      <div style={{ maxWidth: '460px' }}>
+        <h1 style={{ fontWeight: 500, fontSize: '1.7rem', lineHeight: 1.4, color: '#fff' }}>
+          Por el momento el sitio se encuentra en mantenimiento
         </h1>
-        <p style={{ color: 'rgba(255,255,255,0.7)', marginBottom: '28px', lineHeight: 1.6 }}>
-          Por el momento los turnos se toman únicamente por WhatsApp.
-        </p>
-        <a
-          href={waLink}
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{
-            display: 'inline-block',
-            backgroundColor: '#25D366',
-            color: '#fff',
-            fontWeight: 600,
-            padding: '14px 28px',
-            borderRadius: '50px',
-            textDecoration: 'none',
-          }}
-        >
-          Escribir por WhatsApp
-        </a>
       </div>
     </main>
   );
