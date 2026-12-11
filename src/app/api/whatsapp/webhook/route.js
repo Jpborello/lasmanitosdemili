@@ -12,7 +12,9 @@ import {
 } from '@/lib/botStore';
 
 // El bot llama a OpenRouter (a veces varias veces por las herramientas): damos margen.
-export const maxDuration = 60;
+// Margen amplio: con las esperas "humanas" y varias consultas a la agenda, una respuesta
+// puede pasar del minuto (con 60 s se cortaban algunas y la clienta quedaba sin respuesta).
+export const maxDuration = 300;
 
 // Cuánto espera el bot antes de responder (al azar, como una persona), y de paso junta
 // varios mensajes seguidos de la misma clienta en una sola respuesta.

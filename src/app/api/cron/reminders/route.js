@@ -8,12 +8,12 @@ import { checkWaitlist, prettyDate } from '@/lib/waitlist';
 import { isNoPhone } from '@/lib/phone';
 import { MILI_WHATSAPP_NUMBER } from '@/lib/constants';
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const SITE_URL = `https://www.${process.env.SITE_HOST || 'lasmanitosdemili.com.ar'}`;
 const OWNER_LAST10 = String(process.env.MILI_PHONE_NUMBER || MILI_WHATSAPP_NUMBER).replace(/\D/g, '').slice(-10);
-// Tiempo total que puede usar esta tanda (el límite de la función es 60 s)
-const TIME_BUDGET_MS = 45000;
+// Tiempo total que puede usar esta tanda (el límite de la función es 300 s)
+const TIME_BUDGET_MS = 240000;
 
 const arDate = (offsetDays = 0) =>
   new Date(Date.now() + offsetDays * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });

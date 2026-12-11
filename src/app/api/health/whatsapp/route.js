@@ -1,9 +1,12 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, after } from 'next/server';
 import { getEvolutionState, sendWhatsAppMessage } from '@/lib/whatsapp';
 import { getHealth, setHealth } from '@/lib/botStore';
 import { MILI_WHATSAPP_NUMBER } from '@/lib/constants';
+import { answerPendingChats } from '@/lib/pendingReplies';
+import { isQuietHours } from '@/lib/humanize';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 300;
 
 // Si en horario de atención pasan más de estas horas sin recibir NINGÚN mensaje
 // (de nadie, ni de grupos), seguramente Evolution quedó "sordo" (conectado pero sin recibir).
@@ -60,7 +63,23 @@ Mientras tanto las clientas no reciben respuesta automática. Revisá Evolution 
     await setHealth('last_alert_at', '1970-01-01T00:00:00.000Z');
   }
 
+  // Red de seguridad (de día): mensajes de clientas que quedaron sin respuesta hace más de
+  // 10 minutos (por ejemplo, porque la respuesta se cortó). Se contestan pidiendo disculpas.
+  // Corre después de responder (after), así el cron del VPS (que espera 30 s) no la corta.
+  let rescue = 'no corresponde';
+  if (!problem && !isQuietHours() && process.env.BOT_ENABLED !== 'false') {
+    rescue = 'en curso';
+    after(() => answerPendingChats({
+      sinceIso: new Date(now - 6 * 3600000).toISOString(),
+      minAgeMs: 10 * 60000,
+      extraContext: 'Le estás respondiendo a la clienta con un rato de demora. Arrancá con un "¡Perdón la demora!" cortito y respondé lo que pidió.',
+      budgetMs: 200000,
+      limit: 5,
+    }).catch(err => console.error('Error en la red de seguridad de respuestas:', err)));
+  }
+
   return NextResponse.json({
+    rescue,
     ok: !problem,
     state,
     lastIncoming,

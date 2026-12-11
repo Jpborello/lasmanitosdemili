@@ -382,7 +382,7 @@ El horario quedó libre para que lo reserve otra clienta.`,
   return { error: `Herramienta desconocida: ${name}` };
 }
 
-async function callOpenRouter(messages, tools) {
+async function callOpenRouter(messages, tools, toolChoice) {
   const response = await fetch(OPENROUTER_URL, {
     method: 'POST',
     headers: {
@@ -395,6 +395,7 @@ async function callOpenRouter(messages, tools) {
       model: process.env.OPENROUTER_MODEL || DEFAULT_MODEL,
       messages,
       tools,
+      ...(toolChoice ? { tool_choice: toolChoice } : {}),
       temperature: 0.4,
       // Que el razonamiento interno del modelo nunca venga mezclado en la respuesta
       reasoning: { exclude: true },
@@ -430,11 +431,24 @@ function stripLeakedLines(text) {
  * Si la respuesta sale con "pensamiento interno" en inglés, la pide de nuevo una vez;
  * si vuelve a pasar, borra esas líneas (y si no queda nada, no manda nada).
  */
-export async function runConversation({ messages, tools, runToolFn, toolErrorText }) {
+export async function runConversation({ messages, tools, runToolFn, toolErrorText, deadlineMs = 30000 }) {
   let retriedLeak = false;
-  for (let round = 0; round < MAX_TOOL_ROUNDS + 1; round++) {
-    const msg = await callOpenRouter(messages, tools);
+  const startedAt = Date.now();
+  let wrapUpAsked = false;
+  for (let round = 0; round < MAX_TOOL_ROUNDS + 2; round++) {
+    // Freno de tiempo: si la respuesta se viene demorando (muchas consultas seguidas), se le
+    // pide que conteste ya con lo que tiene, sin más herramientas. Así no se pasa del límite
+    // de tiempo de la función y la clienta no se queda sin respuesta.
+    const outOfTime = Date.now() - startedAt > deadlineMs || round >= MAX_TOOL_ROUNDS;
+    if (outOfTime && !wrapUpAsked) {
+      wrapUpAsked = true;
+      messages.push({ role: 'system', content: 'Ya no hay tiempo para más consultas: respondé AHORA a la clienta con lo que ya sabés, en un solo mensaje corto. Si te falta un dato, decile que lo revisás y le confirmás enseguida.' });
+    }
+    const msg = await callOpenRouter(messages, tools, outOfTime ? 'none' : undefined);
     if (!msg) break;
+
+    // Fuera de tiempo no se ejecutan más herramientas aunque el modelo las pida
+    if (msg.tool_calls?.length && outOfTime) continue;
 
     if (msg.tool_calls?.length) {
       messages.push({ role: 'assistant', content: msg.content || '', tool_calls: msg.tool_calls });
@@ -454,6 +468,12 @@ export async function runConversation({ messages, tools, runToolFn, toolErrorTex
     }
 
     let text = (msg.content || '').trim();
+    // Respuesta vacía: se le pide una vez más que conteste algo
+    if (!text && !wrapUpAsked) {
+      wrapUpAsked = true;
+      messages.push({ role: 'system', content: 'Tu respuesta salió vacía. Escribile ahora a la clienta un mensaje corto respondiendo lo que pidió.' });
+      continue;
+    }
     if (text && looksLikeLeakedThinking(text)) {
       if (!retriedLeak) {
         retriedLeak = true;

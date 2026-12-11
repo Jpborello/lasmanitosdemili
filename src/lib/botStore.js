@@ -142,7 +142,7 @@ export async function sentAudioNoticeRecently(chat) {
 export async function getUnansweredChats(sinceIso) {
   const db = await getBotDb();
   const lastRows = await db.execute({
-    sql: `SELECT m.chat, m.wa_id FROM bot_messages m
+    sql: `SELECT m.chat, m.wa_id, m.created_at FROM bot_messages m
           WHERE m.id IN (SELECT MAX(id) FROM bot_messages GROUP BY chat)
             AND m.role = 'user' AND m.created_at >= ?
           ORDER BY m.id`,
@@ -161,7 +161,7 @@ export async function getUnansweredChats(sinceIso) {
             ORDER BY id`,
       args: [row.chat, lastAssistant.rows[0]?.id || 0, sinceIso],
     });
-    chats.push({ chat: row.chat, lastWaId: row.wa_id, texts: msgs.rows.map(r => r.content) });
+    chats.push({ chat: row.chat, lastWaId: row.wa_id, lastAt: row.created_at, texts: msgs.rows.map(r => r.content) });
   }
   return chats;
 }
