@@ -7,6 +7,7 @@ import { isChatTurnedOff } from '@/lib/botStore';
 import { checkWaitlist, prettyDate } from '@/lib/waitlist';
 import { isNoPhone } from '@/lib/phone';
 import { MILI_WHATSAPP_NUMBER } from '@/lib/constants';
+import { WHATSAPP_OFF } from '@/lib/whatsappOff';
 
 export const maxDuration = 300;
 
@@ -73,6 +74,17 @@ export async function GET(request) {
       args: [tomorrowStr],
     });
     const tomorrowAppts = result.rows.map(r => ({ ...r, service: r.service_name }));
+
+    // WhatsApp apagado: solo salen los recordatorios por email
+    if (WHATSAPP_OFF) {
+      let emails = 0;
+      for (const appt of tomorrowAppts.filter(a => a.status === 'confirmed' && a.client_email)) {
+        await sendClientReminderEmail(appt)
+          .then(() => { emails++; })
+          .catch(err => console.error(`Error recordatorio email ${appt.client_name}:`, err));
+      }
+      return NextResponse.json({ success: true, tomorrow: tomorrowStr, off: 'WhatsApp automático apagado', emails });
+    }
 
     // 1. Resumen para Mili
     let summarySent = false;

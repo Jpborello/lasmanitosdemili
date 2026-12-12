@@ -10,6 +10,7 @@ import AppointmentsTab from '@/components/admin/AppointmentsTab';
 import SettingsTab from '@/components/admin/SettingsTab';
 import { parseTurno20Dates } from '@/lib/turno20';
 import { parseSundaySlots } from '@/lib/domingos';
+import { WHATSAPP_OFF } from '@/lib/whatsappOff';
 import ReviewsTab from '@/components/admin/ReviewsTab';
 import MetricsTab from '@/components/admin/MetricsTab';
 import ServicesTab from '@/components/admin/ServicesTab';
@@ -832,7 +833,7 @@ export default function AdminDashboard() {
   const handleApproveDeposit = async (id) => {
     const appt = appointments.find(a => a.id === id);
     const confirmApprove = window.confirm(
-      appt ? `¿Confirmás que ${appt.client_name} pagó la seña? Se le avisará por WhatsApp que su turno quedó confirmado.` : '¿Confirmás la seña de este turno?'
+      appt ? `¿Confirmás que ${appt.client_name} pagó la seña? ${WHATSAPP_OFF ? 'Avisale vos por WhatsApp: los avisos automáticos están apagados.' : 'Se le avisará por WhatsApp que su turno quedó confirmado.'}` : '¿Confirmás la seña de este turno?'
     );
     if (!confirmApprove) return;
 

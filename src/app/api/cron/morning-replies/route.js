@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { answerPendingChats } from '@/lib/pendingReplies';
 import { checkWaitlist } from '@/lib/waitlist';
+import { WHATSAPP_OFF } from '@/lib/whatsappOff';
 
 export const maxDuration = 300;
 
@@ -19,7 +20,7 @@ export async function GET(request) {
   if (authHeader !== `Bearer ${expectedSecret}` && searchParams.get('secret') !== expectedSecret) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
   }
-  if (process.env.BOT_ENABLED === 'false') {
+  if (WHATSAPP_OFF || process.env.BOT_ENABLED === 'false') {
     return NextResponse.json({ ok: true, skipped: 'bot apagado' });
   }
 

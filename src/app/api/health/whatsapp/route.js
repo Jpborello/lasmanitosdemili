@@ -4,6 +4,7 @@ import { getHealth, setHealth } from '@/lib/botStore';
 import { MILI_WHATSAPP_NUMBER } from '@/lib/constants';
 import { answerPendingChats } from '@/lib/pendingReplies';
 import { isQuietHours } from '@/lib/humanize';
+import { WHATSAPP_OFF } from '@/lib/whatsappOff';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -27,6 +28,10 @@ function hourAR() {
  * (a BOT_ALERT_PHONE, o a Mili si no está configurado) como mucho cada 6 horas.
  */
 export async function GET() {
+  if (WHATSAPP_OFF) {
+    return NextResponse.json({ ok: true, off: 'WhatsApp automático apagado' }, { headers: { 'Cache-Control': 'no-store' } });
+  }
+
   const now = Date.now();
   const state = await getEvolutionState();
   const lastIncoming = await getHealth('last_incoming_at');

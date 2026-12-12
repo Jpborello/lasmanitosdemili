@@ -2,6 +2,7 @@ import { NextResponse, after } from 'next/server';
 import { findRegisteredClient } from '@/lib/bot';
 import { generateAdminReply, ADMIN_CHAT } from '@/lib/adminBot';
 import { MILI_WHATSAPP_NUMBER } from '@/lib/constants';
+import { WHATSAPP_OFF } from '@/lib/whatsappOff';
 import { replyToChat } from '@/lib/botReply';
 import { sendEvolutionText, markEvolutionRead, hasRecentManualReply, resolvePhoneFromLid } from '@/lib/whatsapp';
 import { sleep, randomBetween, pickOne, isBookingIntent, isQuietHours, isAutomatedText } from '@/lib/humanize';
@@ -116,6 +117,8 @@ export async function POST(request) {
   if (!isAuthorized(request, payload)) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
   }
+
+  if (WHATSAPP_OFF) return NextResponse.json({ ok: true, ignored: 'WhatsApp automático apagado' });
 
   const instance = process.env.EVOLUTION_INSTANCE;
   if (instance && payload?.instance && payload.instance !== instance) {

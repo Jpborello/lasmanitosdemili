@@ -12,6 +12,7 @@ import { todayAR } from './turno20';
 import { isQuietHours } from './humanize';
 import { sendWhatsAppMessage } from './whatsapp';
 import { isChatTurnedOff } from './botStore';
+import { WHATSAPP_OFF } from './whatsappOff';
 
 const DAY_NAMES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 let ready = false;
@@ -67,7 +68,7 @@ export async function listWaitlist() {
  * Devuelve cuántos avisos mandó.
  */
 export async function checkWaitlist({ onlyDate } = {}) {
-  if (isQuietHours()) return 0;
+  if (WHATSAPP_OFF || isQuietHours()) return 0;
   const db = await getWaitlistDb();
   const pending = await db.execute({
     sql: `SELECT id, phone, name, date FROM waitlist

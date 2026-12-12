@@ -4,6 +4,7 @@
  */
 
 import { pickOne, isAutomatedText } from './humanize';
+import { WHATSAPP_OFF } from './whatsappOff';
 
 /**
  * Formatear número telefónico para formato internacional E.164 (ej: 5493413022674)
@@ -48,6 +49,7 @@ function evolutionConfig() {
  * al abrir el chat. Si falla no pasa nada: es solo cosmético.
  */
 export async function markEvolutionRead(remoteJid, id) {
+  if (WHATSAPP_OFF) return;
   const { baseUrl, apiKey, instance } = evolutionConfig();
   if (process.env.EVOLUTION_DRY_RUN === 'true') return;
   try {
@@ -161,6 +163,7 @@ export async function hasRecentManualReply(jids, hours) {
  * antes de mandar el mensaje.
  */
 export async function sendEvolutionText(number, text, { typingMs } = {}) {
+  if (WHATSAPP_OFF) return { success: false, error: 'WhatsApp automático apagado' };
   const { baseUrl, apiKey, instance } = evolutionConfig();
 
   // Modo prueba: lee de Evolution pero nunca manda mensajes
@@ -201,6 +204,8 @@ export function isEvolutionConfigured() {
  * Enviar mensaje de WhatsApp usando el proveedor configurado en .env.local
  */
 export async function sendWhatsAppMessage({ to, text, typingMs }) {
+  // Va antes de elegir proveedor, para que tampoco salga por Green API, UltraMsg o Meta
+  if (WHATSAPP_OFF) return { success: false, error: 'WhatsApp automático apagado' };
   try {
     const formattedPhone = formatPhoneNumber(to);
     if (!formattedPhone) {
