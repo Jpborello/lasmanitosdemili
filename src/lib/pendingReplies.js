@@ -11,6 +11,7 @@ import { findRegisteredClient } from './bot';
 import { replyToChat } from './botReply';
 import { hasRecentManualReply } from './whatsapp';
 import { sleep, randomBetween, isBookingIntent } from './humanize';
+import { hasActiveOffer } from './waitlist';
 import { getUnansweredChats, isChatPaused, isChatTurnedOff, resumeChat } from './botStore';
 
 export async function answerPendingChats({ sinceIso, minAgeMs = 0, extraContext, budgetMs = 40000, limit = 10 }) {
@@ -32,7 +33,7 @@ export async function answerPendingChats({ sinceIso, minAgeMs = 0, extraContext,
     if (!client) { results.push({ chat: item.chat, result: 'no registrada' }); continue; }
     if (await isChatTurnedOff(item.chat)) { results.push({ chat: item.chat, result: 'bot apagado en el chat' }); continue; }
 
-    const asksForBooking = item.texts.some(isBookingIntent);
+    const asksForBooking = item.texts.some(isBookingIntent) || (await hasActiveOffer(phone));
     if (asksForBooking) {
       if (await isChatPaused(item.chat)) await resumeChat(item.chat);
     } else if ((await isChatPaused(item.chat)) || (await hasRecentManualReply([item.chat], pauseHours))) {

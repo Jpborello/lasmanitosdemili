@@ -15,7 +15,7 @@ import { todayAR } from './turno20';
 import { getHistory, saveAssistant, turnOffChat, resumeChat } from './botStore';
 import { getAvailableTimes, getBookingSettings } from './availability';
 import { createManualAppointment } from './manualBooking';
-import { listWaitlist, checkWaitlist } from './waitlist';
+import { listWaitlist, listActiveOffers, checkWaitlist, slotFreed } from './waitlist';
 import { sendClientConfirmation } from './whatsapp';
 
 const ADMIN_CHAT = 'admin:mili';
@@ -301,25 +301,26 @@ async function runAdminTool(name, args) {
 
   if (name === 'ver_lista_espera') {
     const rows = await listWaitlist();
+    const ofertas = (await listActiveOffers()).map(o => ({ clienta: o.name, lugar: `${o.date} ${o.time}`, tiene_tiempo_hasta: o.vence }));
     return rows.length
-      ? { anotadas: rows.map(r => ({ dia: r.date, clienta: r.name, telefono: r.phone, avisada: Boolean(r.notified_at) })) }
+      ? { ofrecidos_ahora: ofertas, anotadas: rows.map(r => ({ dia: r.date, clienta: r.name, telefono: r.phone, avisada: Boolean(r.notified_at) })) }
       : { anotadas: [], nota: 'No hay nadie en lista de espera.' };
   }
 
   if (name === 'borrar_turno') {
     const r = await db.execute({
-      sql: 'SELECT id, client_name, appointment_date, appointment_time FROM appointments WHERE substr(client_phone, -10) = ? AND appointment_date = ? AND appointment_time = ?',
+      sql: 'SELECT id, client_name, client_phone, appointment_date, appointment_time FROM appointments WHERE substr(client_phone, -10) = ? AND appointment_date = ? AND appointment_time = ?',
       args: [last10(args.telefono), String(args.fecha || ''), String(args.hora || '')],
     });
     const appt = r.rows[0];
     if (!appt) return { error: 'No encontré un turno de ese teléfono en esa fecha y hora.' };
     await db.execute({ sql: 'DELETE FROM appointments WHERE id = ?', args: [appt.id] });
-    const avisadas = await checkWaitlist({ onlyDate: appt.appointment_date }).catch(() => 0);
+    const avisadas = await slotFreed({ date: appt.appointment_date, time: appt.appointment_time, excludePhone: appt.client_phone }).catch(() => 0);
     return {
       ok: true,
       borrado: { clienta: appt.client_name, fecha: appt.appointment_date, hora: appt.appointment_time },
       nota: 'A la clienta no se le avisó nada.',
-      ...(avisadas ? { lista_de_espera: `Se les avisó a ${avisadas} clienta(s) de la lista de espera que se liberó lugar ese día.` } : {}),
+      ...(avisadas ? { lista_de_espera: 'El lugar ya se le ofreció a la primera de la lista de espera (tiene 1 hora para confirmar; si no, pasa a la siguiente).' } : {}),
     };
   }
 
@@ -375,7 +376,7 @@ async function runAdminTool(name, args) {
 
     const dayBlocked = splitList(await getSetting(db, 'blocked_dates')).includes(fecha);
     const booked = await bookingsOn(db, fecha, hora);
-    if (args.habilitado && !dayBlocked) await checkWaitlist({ onlyDate: fecha }).catch(() => 0);
+    if (args.habilitado && !dayBlocked) await slotFreed({ date: fecha, time: hora }).catch(() => 0);
     return {
       ok: true,
       fecha,
@@ -418,7 +419,7 @@ async function runAdminTool(name, args) {
     const dias = [];
     for (const fecha of dates) {
       const booked = await bookingsBetween(db, fecha, fecha);
-      const { available, reason } = await getAvailableTimes(db, fecha, settings);
+      const { available, reason } = await getAvailableTimes(db, fecha, settings, { ignoreHolds: true });
       dias.push({
         dia: `${DAY_NAMES[new Date(`${fecha}T12:00:00`).getDay()]} ${fecha}`,
         turnos_reservados: booked.map(b => `${b.hora} ${b.clienta}`),
@@ -452,7 +453,7 @@ Respondé SIEMPRE en español rioplatense, corto y claro, como un mensaje de Wha
 
 Podés:
 - Agendar turnos a nombre de una clienta (agendar_turno): "agendame a Noelia el 12/12 a las 10". Necesitás nombre, teléfono (o que no tiene celular), fecha, hora y servicio: si falta algo, preguntá. Si la clienta ya existe, buscala primero con buscar_clienta para usar su teléfono. Antes de cargar, mostrale a Mili el resumen y esperá el "sí"; preguntale también si querés que le mande la confirmación por WhatsApp a la clienta. Se puede cargar en cualquier horario (no hace falta habilitarlo antes).
-- Ver la lista de espera (ver_lista_espera). Cuando se libera lugar (borrás un turno, habilitás un horario o desbloqueás días), a las anotadas de ese día se les avisa solo.
+- Ver la lista de espera (ver_lista_espera). Cuando se libera lugar (borrás un turno, habilitás un horario o desbloqueás días), se le ofrece solo a UNA clienta por vez: primero a las que esperan ese día (por orden de anotación) y después a las que esperan otros días. Tiene 1 hora para confirmar, con el lugar guardado; si no contesta o dice que no, pasa a la siguiente. Si Mili agenda a alguien en ese lugar, la oferta se cancela sola.
 - Buscar clientas por teléfono o nombre (buscar_clienta).
 - Ver la agenda de un día (ver_agenda).
 - Borrar turnos (borrar_turno).

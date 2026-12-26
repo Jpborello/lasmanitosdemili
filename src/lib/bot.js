@@ -11,7 +11,7 @@ import { fromWhatsAppNumber } from './phone';
 import { sendWhatsAppMessage } from './whatsapp';
 import { MILI_WHATSAPP_NUMBER, STUDIO_ADDRESS, STUDIO_MAPS_URL } from './constants';
 import { getHistory, saveAssistant, pauseChat } from './botStore';
-import { addToWaitlist, checkWaitlist } from './waitlist';
+import { addToWaitlist, removeFromWaitlist, checkWaitlist, slotFreed, declineOffer, getRecentOffer, prettyDate } from './waitlist';
 import { POST as createAppointment } from '@/app/api/appointments/route';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
@@ -96,6 +96,16 @@ function upcomingCalendar(days = 60) {
   return lines.join('\n');
 }
 
+/** Lugar de la lista de espera que se le ofreció a esta clienta (si hay uno pendiente o vencido hoy). */
+function offerNote(offer) {
+  if (!offer) return '';
+  const slot = `${prettyDate(offer.date)} (${offer.date}) a las ${offer.time}`;
+  if (!offer.active) {
+    return `\n\nLISTA DE ESPERA: hoy se le ofreció el lugar del ${slot}, pero se le pasó la hora para confirmar. Si ahora lo quiere, fijate con ver_horarios si sigue libre: si está, reservalo; si no, decile con cariño que ya se lo ofrecimos a otra clienta y que sigue anotada.`;
+  }
+  return `\n\nLISTA DE ESPERA — OFERTA PENDIENTE: se le ofreció el lugar del *${slot}*, guardado solo para ella hasta las ${offer.vence}.\n- Si dice que sí ("dale", "lo quiero", "sí"), habla de ESE lugar. Si no sabés el servicio, preguntale solo eso y reservá con reservar_turno; no le pidas otra confirmación.\n- Si ya tiene otro turno cercano, después de reservar preguntale si quiere cancelar el otro.\n- Si dice que no, usá rechazar_oferta (sigue anotada para su día). Si además no quiere esperar más, usá quitar_lista_espera.\n- Nunca digas que quedó reservado sin haber usado reservar_turno.`;
+}
+
 function trustNote(trustStatus) {
   if (trustStatus === 'blocked') {
     return 'IMPORTANTE: esta clienta está BLOQUEADA por inasistencias. No le reserves turnos ni le ofrezcas horarios: decile con amabilidad que para coordinar un turno tiene que hablar directamente con Mili, y usá derivar_a_mili.';
@@ -108,6 +118,7 @@ function trustNote(trustStatus) {
 
 async function buildSystemPrompt(db, { knownName, trustStatus, phone, isFirstContact }) {
   const upcoming = phone ? await getUpcomingAppointments(db, phone) : [];
+  const offer = phone ? await getRecentOffer(phone).catch(() => null) : null;
   const upcomingText = upcoming.length
     ? upcoming.map(a => `- ${DAY_NAMES[new Date(`${a.appointment_date}T12:00:00`).getDay()]} ${a.appointment_date} a las ${a.appointment_time}: ${a.servicio} (${STATUS_LABEL[a.status] || a.status})`).join('\n')
     : '- No tiene turnos reservados.';
@@ -135,7 +146,7 @@ Tu trabajo:
 3. Si pregunta por sus turnos, usá mis_turnos.
 4. Cancelar turnos: si la clienta quiere cancelar, usá mis_turnos para ver cuál es, confirmá con ella fecha y hora del turno a cancelar y esperá que diga que sí. Recién ahí usá cancelar_turno. Si la herramienta indica que faltan menos de 24 hs, avisale con amabilidad que Mili pide cancelar con 24 hs de anticipación (si había pagado seña, no se devuelve). Mili recibe un aviso automático de cada cancelación.
 5. Reprogramar: primero reservá el nuevo horario con reservar_turno y, solo si salió bien, cancelá el anterior con cancelar_turno.
-5b. Lista de espera: si la clienta quiere un día puntual y no queda lugar, ofrecele otros días libres y además anotarse en la lista de espera de ese día (anotar_lista_espera, solo si dice que sí). Explicale que si se libera un lugar le llega un aviso y que se lo lleva la primera que confirma.
+5b. Lista de espera: si la clienta pide un día puntual y está COMPLETO, anotala directamente en la lista de espera de ese día con anotar_lista_espera, sin preguntarle (si pidió varios días o un rango corto, uno por uno, hasta 5). Contale que ya la anotaste y ofrecele además otros días libres. Explicale que si se libera un lugar se le ofrece por orden de lista y tiene 1 hora para confirmar. No la anotes en días en que Mili no atiende. Si no quiere estar anotada, usá quitar_lista_espera.
 6. Reclamos, diseños especiales, fotos, audios o cualquier cosa que no puedas resolver: usá derivar_a_mili y avisale que Mili le responde personalmente a la brevedad.
 
 Reglas:
@@ -162,7 +173,7 @@ ${trustNote(trustStatus)}
 Turnos que esta clienta YA tiene reservados (datos reales del sistema, actualizados ahora):
 ${upcomingText}
 - Si la clienta confirma, agradece o pregunta por uno de estos turnos ("confirmo el de mañana", "perfecto gracias", "¿a qué hora voy?"), respondé con estos datos: NO lo vuelvas a reservar.
-- Solo usá reservar_turno para un turno NUEVO que no esté en esta lista.${custom}`;
+- Solo usá reservar_turno para un turno NUEVO que no esté en esta lista.${offerNote(offer)}${custom}`;
 }
 
 const TOOLS = [
@@ -222,11 +233,30 @@ const TOOLS = [
     type: 'function',
     function: {
       name: 'anotar_lista_espera',
-      description: 'Anota a la clienta en la lista de espera de un día que está completo. Si se libera lugar ese día, se le avisa sola por WhatsApp.',
+      description: 'Anota a la clienta en la lista de espera de un día que está completo. Si se libera un lugar se le ofrece sola por WhatsApp, por orden de lista.',
       parameters: {
         type: 'object',
         properties: { fecha: { type: 'string', description: 'YYYY-MM-DD del día que quiere' } },
         required: ['fecha'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'rechazar_oferta',
+      description: 'La clienta no quiere el lugar de la lista de espera que se le ofreció. Se le pasa a la siguiente.',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'quitar_lista_espera',
+      description: 'Saca a la clienta de la lista de espera.',
+      parameters: {
+        type: 'object',
+        properties: { fecha: { type: 'string', description: 'YYYY-MM-DD. Sin fecha, la saca de todos los días.' } },
       },
     },
   },
@@ -249,7 +279,7 @@ async function runTool(name, args, ctx) {
 
   if (name === 'ver_horarios') {
     const settings = await getBookingSettings(db);
-    const result = await getAvailableTimes(db, String(args.fecha || ''), settings);
+    const result = await getAvailableTimes(db, String(args.fecha || ''), settings, { forPhone: ctx.phone });
     return { fecha: args.fecha, horarios_libres: result.available, motivo: result.reason };
   }
 
@@ -351,8 +381,8 @@ ${lateCancel ? `\n⚠️ Canceló con menos de 24 hs de anticipación (faltaban 
 El horario quedó libre para que lo reserve otra clienta.`,
     }).catch(err => console.error('Error avisando la cancelación a Mili:', err));
 
-    // Se liberó un lugar: avisar a las que estaban en lista de espera para ese día
-    await checkWaitlist({ onlyDate: appt.appointment_date }).catch(err => console.error('Error avisando lista de espera:', err));
+    // Se liberó un lugar: ofrecérselo a la primera de la lista de espera
+    await slotFreed({ date: appt.appointment_date, time: appt.appointment_time, excludePhone: ctx.phone }).catch(err => console.error('Error avisando lista de espera:', err));
 
     return {
       ok: true,
@@ -363,9 +393,23 @@ El horario quedó libre para que lo reserve otra clienta.`,
   }
 
   if (name === 'anotar_lista_espera') {
+    const { available } = await getAvailableTimes(db, String(args.fecha || ''), undefined, { forPhone: ctx.phone });
+    if (available.length) return { error: 'Ese día todavía tiene lugar: ofrecele estos horarios en vez de anotarla.', horarios_libres: available };
     const res = await addToWaitlist({ phone: ctx.phone, name: ctx.client.name, date: String(args.fecha || '') });
     if (!res.ok) return res;
-    return { ok: true, fecha: res.fecha, nota: 'Quedó anotada. Si se libera un lugar ese día le llega un aviso por WhatsApp; la primera que confirma se lo lleva.' };
+    return { ok: true, fecha: res.fecha, nota: 'Quedó anotada. Si se libera un lugar ese día se le ofrece por WhatsApp según el orden de la lista, y tiene 1 hora para confirmar.' };
+  }
+
+  if (name === 'rechazar_oferta') {
+    const declined = await declineOffer(ctx.phone);
+    if (!declined) return { ok: true, nota: 'No tenía ninguna oferta pendiente.' };
+    await checkWaitlist().catch(err => console.error('Error ofreciendo a la siguiente:', err));
+    return { ok: true, nota: 'Listo, el lugar pasa a la siguiente. Ella sigue anotada para el día que esperaba.' };
+  }
+
+  if (name === 'quitar_lista_espera') {
+    const removed = await removeFromWaitlist({ phone: ctx.phone, date: args.fecha });
+    return { ok: true, quitada_de: removed, nota: removed ? 'Ya no está en la lista de espera.' : 'No estaba anotada.' };
   }
 
   if (name === 'derivar_a_mili') {

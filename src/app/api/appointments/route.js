@@ -9,7 +9,8 @@ import { MILI_WHATSAPP_NUMBER } from '@/lib/constants';
 import { normalizePhone } from '@/lib/phone';
 import { TURNO_20_TIME, parseTurno20Dates } from '@/lib/turno20';
 import { parseSundaySlots } from '@/lib/domingos';
-import { checkWaitlist } from '@/lib/waitlist';
+import { checkWaitlist, slotFreed } from '@/lib/waitlist';
+import { getHeldTimes } from '@/lib/waitlistDb';
 
 // GET: Obtener turnos
 export async function GET(request) {
@@ -68,7 +69,9 @@ export async function GET(request) {
         });
       } else {
         // Las clientas sólo ven qué horas ya están reservadas para no mostrarlas en el calendario
-        const bookedTimes = result.rows.map(row => row.appointment_time);
+        // (ni los que están guardados un rato para una clienta de la lista de espera)
+        const held = await getHeldTimes(date).catch(() => []);
+        const bookedTimes = [...new Set([...result.rows.map(row => row.appointment_time), ...held])];
         return NextResponse.json({ bookedTimes }, {
           headers: {
             'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
@@ -253,6 +256,12 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Este horario ya está reservado' }, { status: 409 });
     }
 
+    // 4b. Lugar guardado por 1 hora para una clienta de la lista de espera (ella sí puede)
+    const held = await getHeldTimes(appointment_date, normalizePhone(client_phone)).catch(() => []);
+    if (held.includes(appointment_time)) {
+      return NextResponse.json({ error: 'Este horario está guardado por un rato para una clienta en lista de espera. Probá con otro, o volvé a mirar más tarde.' }, { status: 409 });
+    }
+
     // 5. Insertar turno en la base de datos
     const id = crypto.randomUUID();
     const created_at = new Date().toISOString();
@@ -361,6 +370,9 @@ export async function POST(request) {
       });
 
       const appointmentObj = { id, client_name: client_name.trim(), client_phone: cleanPhone, client_email, appointment_date, appointment_time, service, price, status: appointmentStatus };
+
+      // Si era un lugar ofrecido por la lista de espera, cerrar esa oferta
+      after(() => checkWaitlist().catch(err => console.error('Error cerrando ofertas de lista de espera:', err)));
 
       // Si el turno queda confirmado automáticamente (sin seña previa), enviar WhatsApps y email
       if (appointmentStatus === 'confirmed') {
@@ -525,16 +537,16 @@ export async function DELETE(request) {
     }
 
     const db = await getDb();
-    const apptResult = await db.execute({ sql: 'SELECT appointment_date FROM appointments WHERE id = ?', args: [id] });
+    const apptResult = await db.execute({ sql: 'SELECT appointment_date, appointment_time, client_phone FROM appointments WHERE id = ?', args: [id] });
     await db.execute({
       sql: 'DELETE FROM appointments WHERE id = ?',
       args: [id],
     });
 
-    // Se liberó un lugar: avisar a las clientas en lista de espera de ese día
-    const freedDate = apptResult.rows[0]?.appointment_date;
-    if (freedDate) {
-      after(() => checkWaitlist({ onlyDate: freedDate }).catch(err => console.error('Error avisando lista de espera:', err)));
+    // Se liberó un lugar: ofrecérselo a la primera de la lista de espera
+    const freed = apptResult.rows[0];
+    if (freed) {
+      after(() => slotFreed({ date: freed.appointment_date, time: freed.appointment_time, excludePhone: freed.client_phone }).catch(err => console.error('Error avisando lista de espera:', err)));
     }
 
     return NextResponse.json({ success: true, message: 'Turno cancelado exitosamente' });

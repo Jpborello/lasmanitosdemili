@@ -5,6 +5,7 @@
  */
 import { parseSundaySlots, sundayTimesFor, SATURDAY_TIMES } from './domingos';
 import { TURNO_20_TIME, parseTurno20Dates, todayAR } from './turno20';
+import { getHeldTimes } from './waitlistDb';
 
 const WEEKDAY_TIMES = ['08:00', '10:00', '14:30', '16:00'];
 
@@ -41,8 +42,10 @@ function nowTimeAR() {
 /**
  * Horarios disponibles para una fecha YYYY-MM-DD.
  * Devuelve { available: string[], reason?: string }.
+ * Los lugares guardados para una clienta de la lista de espera no figuran libres, salvo para
+ * ella (`forPhone`) o si se pide verlos igual (`ignoreHolds`, para Mili).
  */
-export async function getAvailableTimes(db, dateStr, settings) {
+export async function getAvailableTimes(db, dateStr, settings, { forPhone, ignoreHolds } = {}) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
     return { available: [], reason: 'Fecha inválida, usar formato YYYY-MM-DD' };
   }
@@ -84,6 +87,7 @@ export async function getAvailableTimes(db, dateStr, settings) {
     args: [dateStr],
   });
   const bookedTimes = new Set(booked.rows.map(r => r.appointment_time));
+  if (!ignoreHolds) for (const t of await getHeldTimes(dateStr, forPhone)) bookedTimes.add(t);
   const now = dateStr === today ? nowTimeAR() : null;
 
   const available = times

@@ -4,6 +4,7 @@ import { getHealth, setHealth } from '@/lib/botStore';
 import { MILI_WHATSAPP_NUMBER } from '@/lib/constants';
 import { answerPendingChats } from '@/lib/pendingReplies';
 import { isQuietHours } from '@/lib/humanize';
+import { tickWaitlist } from '@/lib/waitlist';
 import { WHATSAPP_OFF } from '@/lib/whatsappOff';
 
 export const dynamic = 'force-dynamic';
@@ -74,6 +75,8 @@ Mientras tanto las clientas no reciben respuesta automática. Revisá Evolution 
   let rescue = 'no corresponde';
   if (!problem && !isQuietHours() && process.env.BOT_ENABLED !== 'false') {
     rescue = 'en curso';
+    // Lista de espera: pasar a la siguiente las ofertas que vencieron sin respuesta
+    after(() => tickWaitlist().catch(err => console.error('Error revisando la lista de espera:', err)));
     after(() => answerPendingChats({
       sinceIso: new Date(now - 6 * 3600000).toISOString(),
       minAgeMs: 10 * 60000,

@@ -5,6 +5,7 @@ import { MILI_WHATSAPP_NUMBER } from '@/lib/constants';
 import { WHATSAPP_OFF } from '@/lib/whatsappOff';
 import { replyToChat } from '@/lib/botReply';
 import { sendEvolutionText, markEvolutionRead, hasRecentManualReply, resolvePhoneFromLid } from '@/lib/whatsapp';
+import { hasActiveOffer, tickWaitlist } from '@/lib/waitlist';
 import { sleep, randomBetween, pickOne, isBookingIntent, isQuietHours, isAutomatedText } from '@/lib/humanize';
 import {
   saveIncoming, saveAssistant, wasSentBySystem, pauseChat, resumeChat, isChatPaused, isChatTurnedOff,
@@ -138,6 +139,13 @@ export async function POST(request) {
   if (items.some(d => d?.key && !d.key.fromMe)) {
     await setHealth('last_incoming_at', new Date().toISOString()).catch(() => {});
   }
+  // Lista de espera: cada mensaje que entra sirve de reloj para pasar las ofertas vencidas a la
+  // siguiente. Espera un poco, para que una respuesta de último momento ya esté guardada.
+  after(async () => {
+    await sleep(10000);
+    await tickWaitlist().catch(err => console.error('Error revisando la lista de espera:', err));
+  });
+
   const pauseHours = Number(process.env.BOT_PAUSE_HOURS) || 12;
   const botEnabled = process.env.BOT_ENABLED !== 'false';
   const skipped = [];
@@ -207,7 +215,8 @@ export async function POST(request) {
       continue;
     }
 
-    if (isBookingIntent(text)) {
+    if (isBookingIntent(text) || (await hasActiveOffer(phone))) {
+      // (También si se le ofreció un lugar de la lista de espera: un "sí, dale" es la respuesta)
       // Pedido de turno, horarios o cancelación: el bot responde SIEMPRE, aunque Mili haya
       // estado escribiendo. Se reactiva el chat para que la charla siga fluida (ej. el "sí"
       // de confirmación que viene después).
